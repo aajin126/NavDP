@@ -4,6 +4,7 @@ import cv2
 from PIL import Image
 from matplotlib import colormaps as cm
 from policy_network import NavDP_Policy
+import rospy
 
 class NavDP_Agent:
     def __init__(self,
@@ -14,7 +15,7 @@ class NavDP_Agent:
                  temporal_depth=16,
                  heads=8,
                  token_dim=384,
-                 navi_model = "./100.ckpt",
+                 navi_model = "",
                  device='cuda:0'):
         self.image_intrinsic = image_intrinsic
         self.device = device
@@ -28,7 +29,7 @@ class NavDP_Agent:
     
     def reset(self,batch_size,threshold):
         self.batch_size = batch_size
-        self.stop_threshold = threshold
+        self.stop_threshold = threshold  # 기본값 0.5 또는 더 낮은 값으로 설정
         self.memory_queue = [[] for i in range(batch_size)]
     def reset_env(self,i):
         self.memory_queue[i] = []
@@ -76,6 +77,7 @@ class NavDP_Agent:
     def process_depth(self,depths):
         assert len(depths.shape) == 4
         depths[depths==np.inf] = 0
+        depths = np.nan_to_num(depths, nan=0.0, posinf=0.0, neginf=0.0)
         H,W,C = depths.shape[1],depths.shape[2],depths.shape[3]
         prop = self.image_size/max(H,W)
         return_depths = []
@@ -127,30 +129,30 @@ class NavDP_Agent:
         clip_goals[:,0] = np.clip(clip_goals[:,0],0,10)
         return clip_goals
     
-    def step_nogoal(self,images,depths):
-        process_images = self.process_image(images)
-        process_depths = self.process_depth(depths)
-        input_images = []
-        for i in range(len(self.memory_queue)):
-            if len(self.memory_queue[i]) < self.memory_size:
-                self.memory_queue[i].append(process_images[i])
-                input_image = np.array(self.memory_queue[i])
-                input_image = np.pad(input_image,((self.memory_size - input_image.shape[0],0),(0,0),(0,0),(0,0)))
-            else:
-                del self.memory_queue[i][0]
-                self.memory_queue[i].append(process_images[i])    
-                input_image = np.array(self.memory_queue[i])
+    # def step_nogoal(self,images,depths):
+    #     process_images = self.process_image(images)
+    #     process_depths = self.process_depth(depths)
+    #     input_images = []
+    #     for i in range(len(self.memory_queue)):
+    #         if len(self.memory_queue[i]) < self.memory_size:
+    #             self.memory_queue[i].append(process_images[i])
+    #             input_image = np.array(self.memory_queue[i])
+    #             input_image = np.pad(input_image,((self.memory_size - input_image.shape[0],0),(0,0),(0,0),(0,0)))
+    #         else:
+    #             del self.memory_queue[i][0]
+    #             self.memory_queue[i].append(process_images[i])    
+    #             input_image = np.array(self.memory_queue[i])
                 
-            input_images.append(input_image)
-        input_image = np.array(input_images)
-        input_depth = process_depths
-        # cv2.imwrite("input_image.jpg",np.concatenate(self.memory_queue[0],axis=0)*255)
-        all_trajectory, all_values, good_trajectory, bad_trajectory = self.navi_former.predict_nogoal_action(input_image,input_depth)
-        if all_values.max() < self.stop_threshold:
-            good_trajectory[:,:,:,0] = good_trajectory[:,:,:,0] * 0.0
-            good_trajectory[:,:,:,1] = np.sign(good_trajectory[:,:,:,1].mean())
-        trajectory_mask = self.project_trajectory(images,all_trajectory,all_values) 
-        return good_trajectory[:,0], all_trajectory, all_values, trajectory_mask
+    #         input_images.append(input_image)
+    #     input_image = np.array(input_images)
+    #     input_depth = process_depths
+    #     # cv2.imwrite("input_image.jpg",np.concatenate(self.memory_queue[0],axis=0)*255)
+    #     all_trajectory, all_values, good_trajectory, bad_trajectory = self.navi_former.predict_nogoal_action(input_image,input_depth)
+    #     if all_values.max() < self.stop_threshold:
+    #         good_trajectory[:,:,:,0] = good_trajectory[:,:,:,0] * 0.0
+    #         good_trajectory[:,:,:,1] = np.sign(good_trajectory[:,:,:,1].mean())
+    #     trajectory_mask = self.project_trajectory(images,all_trajectory,all_values) 
+    #     return good_trajectory[:,0], all_trajectory, all_values, trajectory_mask
     
     def step_pointgoal(self,goals,images,depths):
         process_images = self.process_image(images)
@@ -170,6 +172,7 @@ class NavDP_Agent:
         input_image = np.array(input_images)
         input_depth = process_depths
         input_goals = self.process_pointgoal(goals)
+        
         # cv2.imwrite("input_image.jpg",np.concatenate(self.memory_queue[0],axis=0)*255)
         all_trajectory, all_values, good_trajectory, bad_trajectory = self.navi_former.predict_pointgoal_action(input_goals,input_image,input_depth)
         if all_values.max() < self.stop_threshold:
@@ -181,64 +184,64 @@ class NavDP_Agent:
         trajectory_mask = self.project_trajectory(images,all_trajectory,all_values) 
         return good_trajectory[:,0], all_trajectory, all_values, trajectory_mask
     
-    def step_imagegoal(self,goals,images,depths):
-        process_images = self.process_image(images)
-        process_depths = self.process_depth(depths)
-        input_images = []
-        for i in range(len(self.memory_queue)):
-            if len(self.memory_queue[i]) < self.memory_size:
-                self.memory_queue[i].append(process_images[i])
-                input_image = np.array(self.memory_queue[i])
-                input_image = np.pad(input_image,((self.memory_size - input_image.shape[0],0),(0,0),(0,0),(0,0)))
-            else:
-                del self.memory_queue[i][0]
-                self.memory_queue[i].append(process_images[i])    
-                input_image = np.array(self.memory_queue[i])
-            input_images.append(input_image)
-        input_image = np.array(input_images)
-        input_depth = process_depths
-        input_goals = self.process_image(goals)
-        # cv2.imwrite("input_image.jpg",np.concatenate(self.memory_queue[0],axis=0)*255)
-        all_trajectory, all_values, good_trajectory, bad_trajectory = self.navi_former.predict_imagegoal_action(input_goals,input_image,input_depth)
-        if all_values.max() < self.stop_threshold:
-            good_trajectory[:,:,:,0] = good_trajectory[:,:,:,0] * 0.0
-            good_trajectory[:,:,:,1] = np.sign(good_trajectory[:,:,:,1].mean())
+    # def step_imagegoal(self,goals,images,depths):
+    #     process_images = self.process_image(images)
+    #     process_depths = self.process_depth(depths)
+    #     input_images = []
+    #     for i in range(len(self.memory_queue)):
+    #         if len(self.memory_queue[i]) < self.memory_size:
+    #             self.memory_queue[i].append(process_images[i])
+    #             input_image = np.array(self.memory_queue[i])
+    #             input_image = np.pad(input_image,((self.memory_size - input_image.shape[0],0),(0,0),(0,0),(0,0)))
+    #         else:
+    #             del self.memory_queue[i][0]
+    #             self.memory_queue[i].append(process_images[i])    
+    #             input_image = np.array(self.memory_queue[i])
+    #         input_images.append(input_image)
+    #     input_image = np.array(input_images)
+    #     input_depth = process_depths
+    #     input_goals = self.process_image(goals)
+    #     # cv2.imwrite("input_image.jpg",np.concatenate(self.memory_queue[0],axis=0)*255)
+    #     all_trajectory, all_values, good_trajectory, bad_trajectory = self.navi_former.predict_imagegoal_action(input_goals,input_image,input_depth)
+    #     if all_values.max() < self.stop_threshold:
+    #         good_trajectory[:,:,:,0] = good_trajectory[:,:,:,0] * 0.0
+    #         good_trajectory[:,:,:,1] = np.sign(good_trajectory[:,:,:,1].mean())
             
-        print(all_values.max(),all_values.min())
-        trajectory_mask = self.project_trajectory(images,all_trajectory,all_values) 
-        return good_trajectory[:,0], all_trajectory, all_values, trajectory_mask
+    #     print(all_values.max(),all_values.min())
+    #     trajectory_mask = self.project_trajectory(images,all_trajectory,all_values) 
+    #     return good_trajectory[:,0], all_trajectory, all_values, trajectory_mask
 
-    def step_pixelgoal(self,goals,images,depths):
-        process_images = self.process_image(images)
-        process_depths = self.process_depth(depths)
-        input_images = []
-        for i in range(len(self.memory_queue)):
-            if len(self.memory_queue[i]) < self.memory_size:
-                self.memory_queue[i].append(process_images[i])
-                input_image = np.array(self.memory_queue[i])
-                input_image = np.pad(input_image,((self.memory_size - input_image.shape[0],0),(0,0),(0,0),(0,0)))
-            else:
-                del self.memory_queue[i][0]
-                self.memory_queue[i].append(process_images[i])    
-                input_image = np.array(self.memory_queue[i])
-            input_images.append(input_image)
+    # def step_pixelgoal(self,goals,images,depths):
+    #     process_images = self.process_image(images)
+    #     process_depths = self.process_depth(depths)
+    #     input_images = []
+    #     for i in range(len(self.memory_queue)):
+    #         if len(self.memory_queue[i]) < self.memory_size:
+    #             self.memory_queue[i].append(process_images[i])
+    #             input_image = np.array(self.memory_queue[i])
+    #             input_image = np.pad(input_image,((self.memory_size - input_image.shape[0],0),(0,0),(0,0),(0,0)))
+    #         else:
+    #             del self.memory_queue[i][0]
+    #             self.memory_queue[i].append(process_images[i])    
+    #             input_image = np.array(self.memory_queue[i])
+    #         input_images.append(input_image)
             
-        input_image = np.array(input_images)
-        input_depth = process_depths
-        input_goals = self.process_pixel(goals,images)
+    #     input_image = np.array(input_images)
+    #     input_depth = process_depths
+    #     input_goals = self.process_pixel(goals,images)
        
-        # cv2.imwrite("input_image.jpg",np.concatenate(self.memory_queue[0],axis=0)*255)
-        pixel_vis_image = input_image[0,-1].copy() * 255
-        pixel_vis_image[np.where(input_goals[0]==1)] = np.array([255,0,0])
-        # cv2.imwrite("pixel_goal.jpg",pixel_vis_image)
-        all_trajectory, all_values, good_trajectory, bad_trajectory = self.navi_former.predict_pixelgoal_action(input_goals,input_image,input_depth)
+    #     # cv2.imwrite("input_image.jpg",np.concatenate(self.memory_queue[0],axis=0)*255)
+    #     pixel_vis_image = input_image[0,-1].copy() * 255
+    #     pixel_vis_image[np.where(input_goals[0]==1)] = np.array([255,0,0])
+    #     # cv2.imwrite("pixel_goal.jpg",pixel_vis_image)
+    #     all_trajectory, all_values, good_trajectory, bad_trajectory = self.navi_former.predict_pixelgoal_action(input_goals,input_image,input_depth)
         
-        if all_values.max() < self.stop_threshold:
-            good_trajectory[:,:,:,0] = good_trajectory[:,:,:,0] * 0.0
-            good_trajectory[:,:,:,1] = np.sign(good_trajectory[:,:,:,1].mean())
+    #     if all_values.max() < self.stop_threshold:
+    #         good_trajectory[:,:,:,0] = good_trajectory[:,:,:,0] * 0.0
+    #         good_trajectory[:,:,:,1] = np.sign(good_trajectory[:,:,:,1].mean())
         
-        trajectory_mask = self.project_trajectory(images,all_trajectory,all_values) 
-        return good_trajectory[:,0], all_trajectory, all_values, trajectory_mask
+    #     trajectory_mask = self.project_trajectory(images,all_trajectory,all_values) 
+    #     return good_trajectory[:,0], all_trajectory, all_values, trajectory_mask
     
     def step_point_image_goal(self,pointgoal,imagegoal,images,depths):
         process_images = self.process_image(images)

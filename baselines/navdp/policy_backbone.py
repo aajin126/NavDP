@@ -86,69 +86,69 @@ class NavDP_RGBD_Backbone(nn.Module):
             memory_token = self.project_layer(memory_token)
             return memory_token
 
-class NavDP_ImageGoal_Backbone(nn.Module):
-    def __init__(self,
-                 image_size=224,
-                 embed_size=512,
-                 device='cuda:0'):
-        super().__init__()
-        self.device = device
-        self.image_size = image_size
-        self.embed_size = embed_size
-        model_configs = {'vits': {'encoder': 'vits', 'features': 64, 'out_channels': [48, 96, 192, 384]}}
-        self.imagegoal_encoder = DepthAnythingV2(**model_configs['vits'])
-        self.imagegoal_encoder = self.imagegoal_encoder.pretrained.float()
-        self.imagegoal_encoder.patch_embed.proj = nn.Conv2d(in_channels=6,
-                                                            out_channels = self.imagegoal_encoder.patch_embed.proj.out_channels,
-                                                            kernel_size = self.imagegoal_encoder.patch_embed.proj.kernel_size,
-                                                            stride = self.imagegoal_encoder.patch_embed.proj.stride,
-                                                            padding = self.imagegoal_encoder.patch_embed.proj.padding)
-        self.imagegoal_encoder.eval()
-        self.project_layer = nn.Linear(384,embed_size)
+# class NavDP_ImageGoal_Backbone(nn.Module):
+#     def __init__(self,
+#                  image_size=224,
+#                  embed_size=512,
+#                  device='cuda:0'):
+#         super().__init__()
+#         self.device = device
+#         self.image_size = image_size
+#         self.embed_size = embed_size
+#         model_configs = {'vits': {'encoder': 'vits', 'features': 64, 'out_channels': [48, 96, 192, 384]}}
+#         self.imagegoal_encoder = DepthAnythingV2(**model_configs['vits'])
+#         self.imagegoal_encoder = self.imagegoal_encoder.pretrained.float()
+#         self.imagegoal_encoder.patch_embed.proj = nn.Conv2d(in_channels=6,
+#                                                             out_channels = self.imagegoal_encoder.patch_embed.proj.out_channels,
+#                                                             kernel_size = self.imagegoal_encoder.patch_embed.proj.kernel_size,
+#                                                             stride = self.imagegoal_encoder.patch_embed.proj.stride,
+#                                                             padding = self.imagegoal_encoder.patch_embed.proj.padding)
+#         self.imagegoal_encoder.eval()
+#         self.project_layer = nn.Linear(384,embed_size)
         
-    def forward(self,images):
-        with torch.no_grad():
-            assert len(images.shape) == 4 # B,C,H,W
-            tensor_images = torch.as_tensor(images,dtype=torch.float32,device=self.device).permute(0,3,1,2)
-            image_token = self.imagegoal_encoder.get_intermediate_layers(tensor_images)[0].mean(dim=1)
-            image_token = self.project_layer(image_token)
-            return image_token
+#     def forward(self,images):
+#         with torch.no_grad():
+#             assert len(images.shape) == 4 # B,C,H,W
+#             tensor_images = torch.as_tensor(images,dtype=torch.float32,device=self.device).permute(0,3,1,2)
+#             image_token = self.imagegoal_encoder.get_intermediate_layers(tensor_images)[0].mean(dim=1)
+#             image_token = self.project_layer(image_token)
+#             return image_token
 
-class NavDP_PixelGoal_Backbone(nn.Module):
-    def __init__(self,
-                 image_size=224,
-                 embed_size=512,
-                 device='cuda:0'):
-        super().__init__()
-        self.device = device
-        self.image_size = image_size
-        self.embed_size = embed_size
-        model_configs = {'vits': {'encoder': 'vits', 'features': 64, 'out_channels': [48, 96, 192, 384]}}
-        self.pixelgoal_encoder = DepthAnythingV2(**model_configs['vits'])
-        self.pixelgoal_encoder = self.pixelgoal_encoder.pretrained.float()
-        self.pixelgoal_encoder.patch_embed.proj = nn.Conv2d(in_channels=4,
-                                                            out_channels = self.pixelgoal_encoder.patch_embed.proj.out_channels,
-                                                            kernel_size = self.pixelgoal_encoder.patch_embed.proj.kernel_size,
-                                                            stride = self.pixelgoal_encoder.patch_embed.proj.stride,
-                                                            padding = self.pixelgoal_encoder.patch_embed.proj.padding)
-        self.pixelgoal_encoder.eval()
-        self.project_layer = nn.Linear(384,embed_size)
+# class NavDP_PixelGoal_Backbone(nn.Module):
+#     def __init__(self,
+#                  image_size=224,
+#                  embed_size=512,
+#                  device='cuda:0'):
+#         super().__init__()
+#         self.device = device
+#         self.image_size = image_size
+#         self.embed_size = embed_size
+#         model_configs = {'vits': {'encoder': 'vits', 'features': 64, 'out_channels': [48, 96, 192, 384]}}
+#         self.pixelgoal_encoder = DepthAnythingV2(**model_configs['vits'])
+#         self.pixelgoal_encoder = self.pixelgoal_encoder.pretrained.float()
+#         self.pixelgoal_encoder.patch_embed.proj = nn.Conv2d(in_channels=4,
+#                                                             out_channels = self.pixelgoal_encoder.patch_embed.proj.out_channels,
+#                                                             kernel_size = self.pixelgoal_encoder.patch_embed.proj.kernel_size,
+#                                                             stride = self.pixelgoal_encoder.patch_embed.proj.stride,
+#                                                             padding = self.pixelgoal_encoder.patch_embed.proj.padding)
+#         self.pixelgoal_encoder.eval()
+#         self.project_layer = nn.Linear(384,embed_size)
         
-    def forward(self,images):
-        with torch.no_grad():
-            assert len(images.shape) == 4 # B,C,H,W
-            tensor_images = torch.as_tensor(images,dtype=torch.float32,device=self.device).permute(0,3,1,2)
-            image_token = self.pixelgoal_encoder.get_intermediate_layers(tensor_images)[0].mean(dim=1)
-            image_token = self.project_layer(image_token)
-            return image_token
+#     def forward(self,images):
+#         with torch.no_grad():
+#             assert len(images.shape) == 4 # B,C,H,W
+#             tensor_images = torch.as_tensor(images,dtype=torch.float32,device=self.device).permute(0,3,1,2)
+#             image_token = self.pixelgoal_encoder.get_intermediate_layers(tensor_images)[0].mean(dim=1)
+#             image_token = self.project_layer(image_token)
+#             return image_token
 
-if __name__ == "__main__":
-    backbone = NavDP_PixelGoal_Backbone()
-    backbone = backbone.to("cuda:0")
-    images = torch.rand(1,224,224,4)
-    print(backbone(images).shape)
+# if __name__ == "__main__":
+#     backbone = NavDP_PixelGoal_Backbone()
+#     backbone = backbone.to("cuda:0")
+#     images = torch.rand(1,224,224,4)
+#     print(backbone(images).shape)
     
-    backbone = NavDP_ImageGoal_Backbone()
-    backbone = backbone.to("cuda:0")
-    images = torch.rand(1,224,224,6)
-    print(backbone(images).shape)
+#     backbone = NavDP_ImageGoal_Backbone()
+#     backbone = backbone.to("cuda:0")
+#     images = torch.rand(1,224,224,6)
+#     print(backbone(images).shape)

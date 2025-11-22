@@ -29,8 +29,8 @@ class NavDP_Policy(nn.Module):
         # input encoders
         self.rgbd_encoder = NavDP_RGBD_Backbone(image_size,token_dim,memory_size=memory_size,device=device)
         self.point_encoder = nn.Linear(3,self.token_dim)
-        self.pixel_encoder = NavDP_PixelGoal_Backbone(image_size,token_dim,device=device)
-        self.image_encoder = NavDP_ImageGoal_Backbone(image_size,token_dim,device=device)
+        #self.pixel_encoder = NavDP_PixelGoal_Backbone(image_size,token_dim,device=device)
+        #self.image_encoder = NavDP_ImageGoal_Backbone(image_size,token_dim,device=device)
         
         # fusion layers
         self.decoder_layer = nn.TransformerDecoderLayer(d_model = token_dim,
@@ -126,117 +126,117 @@ class NavDP_Policy(nn.Module):
             
             return all_trajectory.cpu().numpy(), critic_values.cpu().numpy(), positive_trajectory.cpu().numpy(), negative_trajectory.cpu().numpy()
     
-    def predict_imagegoal_action(self,goal_image,input_images,input_depths,sample_num=16):
-        with torch.no_grad():
-            rgbd_embed = self.rgbd_encoder(input_images,input_depths)
-            imagegoal_embed = self.image_encoder(np.concatenate((goal_image,input_images[:,-1]),axis=-1)).unsqueeze(1)
+    # def predict_imagegoal_action(self,goal_image,input_images,input_depths,sample_num=16):
+    #     with torch.no_grad():
+    #         rgbd_embed = self.rgbd_encoder(input_images,input_depths)
+    #         imagegoal_embed = self.image_encoder(np.concatenate((goal_image,input_images[:,-1]),axis=-1)).unsqueeze(1)
     
-            rgbd_embed = torch.repeat_interleave(rgbd_embed,sample_num,dim=0)
-            imagegoal_embed = torch.repeat_interleave(imagegoal_embed,sample_num,dim=0)
+    #         rgbd_embed = torch.repeat_interleave(rgbd_embed,sample_num,dim=0)
+    #         imagegoal_embed = torch.repeat_interleave(imagegoal_embed,sample_num,dim=0)
             
-            noisy_action = torch.randn((sample_num * goal_image.shape[0], self.predict_size, 3), device=self.device)
-            naction = noisy_action
-            self.noise_scheduler.set_timesteps(self.noise_scheduler.config.num_train_timesteps)
-            for k in self.noise_scheduler.timesteps[:]:
-                noise_pred = self.predict_noise(naction,k.unsqueeze(0),imagegoal_embed,rgbd_embed)
-                naction = self.noise_scheduler.step(model_output=noise_pred,timestep=k,sample=naction).prev_sample
+    #         noisy_action = torch.randn((sample_num * goal_image.shape[0], self.predict_size, 3), device=self.device)
+    #         naction = noisy_action
+    #         self.noise_scheduler.set_timesteps(self.noise_scheduler.config.num_train_timesteps)
+    #         for k in self.noise_scheduler.timesteps[:]:
+    #             noise_pred = self.predict_noise(naction,k.unsqueeze(0),imagegoal_embed,rgbd_embed)
+    #             naction = self.noise_scheduler.step(model_output=noise_pred,timestep=k,sample=naction).prev_sample
             
-            critic_values = self.predict_critic(naction,rgbd_embed)
-            critic_values = critic_values.reshape(goal_image.shape[0],sample_num)
+    #         critic_values = self.predict_critic(naction,rgbd_embed)
+    #         critic_values = critic_values.reshape(goal_image.shape[0],sample_num)
             
-            all_trajectory = torch.cumsum(naction / 4.0, dim=1)
-            all_trajectory = all_trajectory.reshape(goal_image.shape[0],sample_num,self.predict_size,3)
-            trajectory_length = all_trajectory[:,:,-1,0:2].norm(dim=-1)
-            all_trajectory[trajectory_length < 0.5] = all_trajectory[trajectory_length < 0.5] * torch.tensor([[[0,0,1.0]]],device=all_trajectory.device)
+    #         all_trajectory = torch.cumsum(naction / 4.0, dim=1)
+    #         all_trajectory = all_trajectory.reshape(goal_image.shape[0],sample_num,self.predict_size,3)
+    #         trajectory_length = all_trajectory[:,:,-1,0:2].norm(dim=-1)
+    #         all_trajectory[trajectory_length < 0.5] = all_trajectory[trajectory_length < 0.5] * torch.tensor([[[0,0,1.0]]],device=all_trajectory.device)
             
-            sorted_indices = (-critic_values).argsort(dim=1)
-            topk_indices = sorted_indices[:,0:2]
-            batch_indices = torch.arange(goal_image.shape[0]).unsqueeze(1).expand(-1, 2)
-            positive_trajectory = all_trajectory[batch_indices, topk_indices]
+    #         sorted_indices = (-critic_values).argsort(dim=1)
+    #         topk_indices = sorted_indices[:,0:2]
+    #         batch_indices = torch.arange(goal_image.shape[0]).unsqueeze(1).expand(-1, 2)
+    #         positive_trajectory = all_trajectory[batch_indices, topk_indices]
             
-            sorted_indices = (critic_values).argsort(dim=1)
-            topk_indices = sorted_indices[:,0:2]
-            batch_indices = torch.arange(goal_image.shape[0]).unsqueeze(1).expand(-1, 2)
-            negative_trajectory = all_trajectory[batch_indices, topk_indices]
+    #         sorted_indices = (critic_values).argsort(dim=1)
+    #         topk_indices = sorted_indices[:,0:2]
+    #         batch_indices = torch.arange(goal_image.shape[0]).unsqueeze(1).expand(-1, 2)
+    #         negative_trajectory = all_trajectory[batch_indices, topk_indices]
             
-            return all_trajectory.cpu().numpy(), critic_values.cpu().numpy(), positive_trajectory.cpu().numpy(), negative_trajectory.cpu().numpy()
+    #         return all_trajectory.cpu().numpy(), critic_values.cpu().numpy(), positive_trajectory.cpu().numpy(), negative_trajectory.cpu().numpy()
     
-    def predict_pixelgoal_action(self,goal_image,input_images,input_depths,sample_num=16):
-        with torch.no_grad():
-            rgbd_embed = self.rgbd_encoder(input_images,input_depths)
-            pixelgoal_embed = self.pixel_encoder(np.concatenate((goal_image[:,:,:,None],input_images[:,-1]),axis=-1)).unsqueeze(1)
+    # def predict_pixelgoal_action(self,goal_image,input_images,input_depths,sample_num=16):
+    #     with torch.no_grad():
+    #         rgbd_embed = self.rgbd_encoder(input_images,input_depths)
+    #         pixelgoal_embed = self.pixel_encoder(np.concatenate((goal_image[:,:,:,None],input_images[:,-1]),axis=-1)).unsqueeze(1)
     
-            rgbd_embed = torch.repeat_interleave(rgbd_embed,sample_num,dim=0)
-            pixelgoal_embed = torch.repeat_interleave(pixelgoal_embed,sample_num,dim=0)
+    #         rgbd_embed = torch.repeat_interleave(rgbd_embed,sample_num,dim=0)
+    #         pixelgoal_embed = torch.repeat_interleave(pixelgoal_embed,sample_num,dim=0)
             
-            noisy_action = torch.randn((sample_num * goal_image.shape[0], self.predict_size, 3), device=self.device)
-            naction = noisy_action
-            self.noise_scheduler.set_timesteps(self.noise_scheduler.config.num_train_timesteps)
-            for k in self.noise_scheduler.timesteps[:]:
-                noise_pred = self.predict_noise(naction,k.unsqueeze(0),pixelgoal_embed,rgbd_embed)
-                naction = self.noise_scheduler.step(model_output=noise_pred,timestep=k,sample=naction).prev_sample
+    #         noisy_action = torch.randn((sample_num * goal_image.shape[0], self.predict_size, 3), device=self.device)
+    #         naction = noisy_action
+    #         self.noise_scheduler.set_timesteps(self.noise_scheduler.config.num_train_timesteps)
+    #         for k in self.noise_scheduler.timesteps[:]:
+    #             noise_pred = self.predict_noise(naction,k.unsqueeze(0),pixelgoal_embed,rgbd_embed)
+    #             naction = self.noise_scheduler.step(model_output=noise_pred,timestep=k,sample=naction).prev_sample
             
-            critic_values = self.predict_critic(naction,rgbd_embed)
-            critic_values = critic_values.reshape(goal_image.shape[0],sample_num)
+    #         critic_values = self.predict_critic(naction,rgbd_embed)
+    #         critic_values = critic_values.reshape(goal_image.shape[0],sample_num)
             
-            all_trajectory = torch.cumsum(naction / 4.0, dim=1)
-            all_trajectory = all_trajectory.reshape(goal_image.shape[0],sample_num,self.predict_size,3)
-            trajectory_length = all_trajectory[:,:,-1,0:2].norm(dim=-1)
-            all_trajectory[trajectory_length < 0.5] = all_trajectory[trajectory_length < 0.5] * torch.tensor([[[0,0,1.0]]],device=all_trajectory.device)
+    #         all_trajectory = torch.cumsum(naction / 4.0, dim=1)
+    #         all_trajectory = all_trajectory.reshape(goal_image.shape[0],sample_num,self.predict_size,3)
+    #         trajectory_length = all_trajectory[:,:,-1,0:2].norm(dim=-1)
+    #         all_trajectory[trajectory_length < 0.5] = all_trajectory[trajectory_length < 0.5] * torch.tensor([[[0,0,1.0]]],device=all_trajectory.device)
             
-            sorted_indices = (-critic_values).argsort(dim=1)
-            topk_indices = sorted_indices[:,0:2]
-            batch_indices = torch.arange(goal_image.shape[0]).unsqueeze(1).expand(-1, 2)
-            positive_trajectory = all_trajectory[batch_indices, topk_indices]
+    #         sorted_indices = (-critic_values).argsort(dim=1)
+    #         topk_indices = sorted_indices[:,0:2]
+    #         batch_indices = torch.arange(goal_image.shape[0]).unsqueeze(1).expand(-1, 2)
+    #         positive_trajectory = all_trajectory[batch_indices, topk_indices]
             
-            sorted_indices = (critic_values).argsort(dim=1)
-            topk_indices = sorted_indices[:,0:2]
-            batch_indices = torch.arange(goal_image.shape[0]).unsqueeze(1).expand(-1, 2)
-            negative_trajectory = all_trajectory[batch_indices, topk_indices]
+    #         sorted_indices = (critic_values).argsort(dim=1)
+    #         topk_indices = sorted_indices[:,0:2]
+    #         batch_indices = torch.arange(goal_image.shape[0]).unsqueeze(1).expand(-1, 2)
+    #         negative_trajectory = all_trajectory[batch_indices, topk_indices]
             
-            return all_trajectory.cpu().numpy(), critic_values.cpu().numpy(), positive_trajectory.cpu().numpy(), negative_trajectory.cpu().numpy()
+    #         return all_trajectory.cpu().numpy(), critic_values.cpu().numpy(), positive_trajectory.cpu().numpy(), negative_trajectory.cpu().numpy()
     
-    def predict_nogoal_action(self,input_images,input_depths,sample_num=16):
-        with torch.no_grad():
-            rgbd_embed = self.rgbd_encoder(input_images,input_depths)
-            nogoal_embed = torch.zeros_like(rgbd_embed[:,0:1])
-            rgbd_embed = torch.repeat_interleave(rgbd_embed,sample_num,dim=0)
-            nogoal_embed = torch.repeat_interleave(nogoal_embed,sample_num,dim=0)
+    # def predict_nogoal_action(self,input_images,input_depths,sample_num=16):
+    #     with torch.no_grad():
+    #         rgbd_embed = self.rgbd_encoder(input_images,input_depths)
+    #         nogoal_embed = torch.zeros_like(rgbd_embed[:,0:1])
+    #         rgbd_embed = torch.repeat_interleave(rgbd_embed,sample_num,dim=0)
+    #         nogoal_embed = torch.repeat_interleave(nogoal_embed,sample_num,dim=0)
            
-            noisy_action = torch.randn((sample_num * input_images.shape[0], self.predict_size, 3), device=self.device)
-            naction = noisy_action
-            self.noise_scheduler.set_timesteps(self.noise_scheduler.config.num_train_timesteps)
-            for k in self.noise_scheduler.timesteps[:]:
-                noise_pred = self.predict_noise(naction,k.unsqueeze(0),nogoal_embed,rgbd_embed)
-                naction = self.noise_scheduler.step(model_output=noise_pred,timestep=k,sample=naction).prev_sample
+    #         noisy_action = torch.randn((sample_num * input_images.shape[0], self.predict_size, 3), device=self.device)
+    #         naction = noisy_action
+    #         self.noise_scheduler.set_timesteps(self.noise_scheduler.config.num_train_timesteps)
+    #         for k in self.noise_scheduler.timesteps[:]:
+    #             noise_pred = self.predict_noise(naction,k.unsqueeze(0),nogoal_embed,rgbd_embed)
+    #             naction = self.noise_scheduler.step(model_output=noise_pred,timestep=k,sample=naction).prev_sample
             
-            critic_values = self.predict_critic(naction,rgbd_embed)
-            critic_values = critic_values.reshape(input_images.shape[0],sample_num)
+    #         critic_values = self.predict_critic(naction,rgbd_embed)
+    #         critic_values = critic_values.reshape(input_images.shape[0],sample_num)
             
-            all_trajectory = torch.cumsum(naction / 4.0, dim=1)
-            all_trajectory = all_trajectory.reshape(input_images.shape[0],sample_num,self.predict_size,3)
+    #         all_trajectory = torch.cumsum(naction / 4.0, dim=1)
+    #         all_trajectory = all_trajectory.reshape(input_images.shape[0],sample_num,self.predict_size,3)
 
-            #distance = all_trajectory[:,-1,0:2].square().sum(dim=-1).sqrt()
-            #critic_values[torch.where(distance<0.5)[0]] = -10.0
-            #all_trajectory[trajectory_length < 0.5] = all_trajectory[trajectory_length < 0.5] * torch.tensor([[[0,0,1.0]]],device=all_trajectory.device)
-            trajectory_length = all_trajectory[:,:,-1,0:2].norm(dim=-1)
-            print(trajectory_length.shape,trajectory_length.max(),trajectory_length.min())
-            critic_values[torch.where(trajectory_length<1.0)] -= 10.0
+    #         #distance = all_trajectory[:,-1,0:2].square().sum(dim=-1).sqrt()
+    #         #critic_values[torch.where(distance<0.5)[0]] = -10.0
+    #         #all_trajectory[trajectory_length < 0.5] = all_trajectory[trajectory_length < 0.5] * torch.tensor([[[0,0,1.0]]],device=all_trajectory.device)
+    #         trajectory_length = all_trajectory[:,:,-1,0:2].norm(dim=-1)
+    #         print(trajectory_length.shape,trajectory_length.max(),trajectory_length.min())
+    #         critic_values[torch.where(trajectory_length<1.0)] -= 10.0
             
-            sorted_indices = (-critic_values).argsort(dim=1)
-            topk_indices = sorted_indices[:,0:2]
-            batch_indices = torch.arange(input_images.shape[0]).unsqueeze(1).expand(-1, 2)
-            positive_trajectory = all_trajectory[batch_indices, topk_indices]
+    #         sorted_indices = (-critic_values).argsort(dim=1)
+    #         topk_indices = sorted_indices[:,0:2]
+    #         batch_indices = torch.arange(input_images.shape[0]).unsqueeze(1).expand(-1, 2)
+    #         positive_trajectory = all_trajectory[batch_indices, topk_indices]
             
-            sorted_indices = (critic_values).argsort(dim=1)
-            topk_indices = sorted_indices[:,0:2]
-            batch_indices = torch.arange(input_images.shape[0]).unsqueeze(1).expand(-1, 2)
-            negative_trajectory = all_trajectory[batch_indices, topk_indices]
+    #         sorted_indices = (critic_values).argsort(dim=1)
+    #         topk_indices = sorted_indices[:,0:2]
+    #         batch_indices = torch.arange(input_images.shape[0]).unsqueeze(1).expand(-1, 2)
+    #         negative_trajectory = all_trajectory[batch_indices, topk_indices]
             
-            #import pdb
-            #pdb.set_trace()
+    #         #import pdb
+    #         #pdb.set_trace()
             
-            return all_trajectory.cpu().numpy(), critic_values.cpu().numpy(), positive_trajectory.cpu().numpy(), negative_trajectory.cpu().numpy()
+    #         return all_trajectory.cpu().numpy(), critic_values.cpu().numpy(), positive_trajectory.cpu().numpy(), negative_trajectory.cpu().numpy()
         
     def predict_ip_action(self,goal_point,goal_image,input_images,input_depths,sample_num=16):
         with torch.no_grad():
