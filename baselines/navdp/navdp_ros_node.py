@@ -2,6 +2,7 @@
 import rospy
 import numpy as np
 import cv2
+import time
 from cv_bridge import CvBridge, CvBridgeError
 from sensor_msgs.msg import Image
 from tf.transformations import quaternion_matrix
@@ -12,6 +13,13 @@ import tf2_ros, tf2_geometry_msgs
 from sensor_msgs.msg import CameraInfo
 from policy_agent import NavDP_Agent
 from sensor_msgs.msg import Image as RosImage
+import sys
+import os
+
+# Add path for MPC controller import
+navdp_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(navdp_dir, '..'))
+from utils_tasks.tracking_utils import MPC_Controller
 
 class NavDPRosNode:
     def __init__(self):
@@ -26,9 +34,11 @@ class NavDPRosNode:
         self.base_frame = rospy.get_param("~base_frame", "base_link")
         self.goal_tolerance = rospy.get_param("~goal_tolerance", 0.03)  # distance tolerance (meters)
         stop_threshold = rospy.get_param("~stop_threshold", 0.05)  # lower threshold for trajectory quality
+        self.desired_speed = rospy.get_param("~desired_speed", 0.6)  # desired navigation speed
         
         # goal reaching state
         self.goal_reached = False
+        self.mpc = None  # MPC controller will be initialized when trajectory is available
 
         cam_info = rospy.wait_for_message(cam_info_topic, CameraInfo)
         K = np.array(cam_info.K, dtype=np.float32).reshape(3, 3)
@@ -128,7 +138,11 @@ class NavDPRosNode:
         
         # call agent (same signature as server: step_pointgoal(goal, image, depth))
         try:
+            # Start timing diffusion trajectory generation
+            diffusion_start_time = time.time()
             exec_traj, all_traj, all_vals, traj_mask = self.agent.step_pointgoal(goal_np, images, depths)
+            diffusion_time = time.time() - diffusion_start_time
+            rospy.loginfo("Diffusion trajectory generation time: %.3f ms", diffusion_time * 1000)
         except Exception as e:
             rospy.logerr("Agent inference failed: %s", str(e))
             return
@@ -243,39 +257,69 @@ class NavDPRosNode:
             rospy.logwarn("Failed to publish candidate trajectories: %s", e)
 
 
-        # simple controller: follow first waypoint
+        # MPC-based controller: use trajectory for optimal path tracking
         if pts.shape[0] > 0:
-            # pts is trajectory in robot frame: first waypoint is target direction
-            target_x, target_y = float(pts[0, 0]), float(pts[0, 1])
+            # Convert trajectory from robot frame (camera frame) to world frame
+            # For now, assume trajectory is in robot base_frame
+            trajectory_world = pts.copy()  # Already in base_frame coordinates
             
-            # distance to first waypoint (forward direction)
-            distance = np.sqrt(target_x**2 + target_y**2)
-            
-            # Check if goal is reached
-            if distance < self.goal_tolerance:
-                rospy.loginfo("Goal reached! Distance to goal: %.3f m", distance)
-                self.goal_reached = True
-                # publish zero velocity command to stop
-                cmd = Twist()
-                self.pub_cmd.publish(cmd)
+            # Initialize or update MPC controller with the new trajectory
+            try:
+                mpc_init_start = time.time()
+                self.mpc = MPC_Controller(
+                    trajectory_world,
+                    N=15,  # prediction horizon
+                    desired_v=self.desired_speed,
+                    v_max=self.desired_speed,
+                    w_max=self.desired_speed,
+                    ref_gap=3
+                )
+                mpc_init_time = time.time() - mpc_init_start
+                rospy.loginfo("MPC Controller initialization time: %.3f ms", mpc_init_time * 1000)
+                rospy.loginfo("MPC Controller initialized with trajectory of length %d", len(trajectory_world))
+            except Exception as e:
+                rospy.logerr("Failed to initialize MPC controller: %s", str(e))
+                self.mpc = None
                 return
             
-            # angle to first waypoint (steering direction)
-            heading_angle = np.arctan2(target_y, max(1e-3, target_x))
+            # Get current robot state (position and orientation in base_frame)
+            # For base_frame, robot is at origin: [0, 0, 0]
+            current_position = np.array([0.0, 0.0, 0.0])  # [x, y, theta] in robot frame
             
-            cmd = Twist()
-            K_lin = 2.0  # linear velocity gain (increased)
-            K_ang = 1.5  # angular velocity gain
-            
-            # linear.x: forward velocity based on distance to target
-            cmd.linear.x = float(np.clip(K_lin * distance, -2.0, 2.0))
-            
-            # angular.z: steering based on heading angle
-            cmd.angular.z = float(np.clip(K_ang * heading_angle, -2.0, 2.0))
-            
-            rospy.loginfo("Controller: distance=%.3f, angle=%.3f, cmd_lin=%.3f, cmd_ang=%.3f", 
-                          distance, heading_angle, cmd.linear.x, cmd.angular.z)
-            self.pub_cmd.publish(cmd)
+            # Solve MPC to get optimal control inputs
+            try:
+                mpc_solve_start = time.time()
+                opt_u_controls, opt_x_states = self.mpc.solve(current_position)
+                mpc_solve_time = time.time() - mpc_solve_start
+                rospy.loginfo("MPC solving time: %.3f ms", mpc_solve_time * 1000)
+                # opt_u_controls shape: (N, 2) where columns are [v, w]
+                # Take the first control input
+                v_optimal = float(opt_u_controls[0, 0])
+                w_optimal = float(opt_u_controls[0, 1])
+                
+                rospy.loginfo("MPC solution: v=%.3f m/s, w=%.3f rad/s, Total MPC time: %.3f ms", 
+                             v_optimal, w_optimal, (mpc_init_time + mpc_solve_time) * 1000)
+                
+                # Check if goal is reached based on trajectory
+                distance_to_goal = np.linalg.norm(pts[-1, :])  # distance to last waypoint
+                if distance_to_goal < self.goal_tolerance:
+                    rospy.loginfo("Goal reached! Distance to goal: %.3f m", distance_to_goal)
+                    self.goal_reached = True
+                    # publish zero velocity command to stop
+                    cmd = Twist()
+                    self.pub_cmd.publish(cmd)
+                    return
+                
+                # Publish control command
+                cmd = Twist()
+                cmd.linear.x = v_optimal
+                cmd.angular.z = w_optimal
+                self.pub_cmd.publish(cmd)
+                
+            except Exception as e:
+                rospy.logwarn("MPC solving failed: %s, falling back to zero velocity", str(e))
+                cmd = Twist()
+                self.pub_cmd.publish(cmd)
 
 if __name__ == "__main__":
     node = NavDPRosNode()
